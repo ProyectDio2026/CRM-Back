@@ -4,6 +4,8 @@ import os
 os.environ.setdefault("POSTGRES_PASSWORD", "test")
 os.environ.setdefault("JWT_SECRET", "test-jwt-secret")
 os.environ.setdefault("SSO_SECRET", "test-sso-secret")
+# Las pruebas crean empresas y usuarios con el registro y el login por contraseña.
+os.environ.setdefault("PASSWORD_LOGIN_ENABLED", "true")
 
 import pytest
 from fastapi.testclient import TestClient

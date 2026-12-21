@@ -46,3 +46,7 @@ Las pruebas usan SQLite en memoria. Cubren el alta de empresa, el aislamiento en
 ## Ramas
 
 El trabajo nuevo va en `feature/<modulo>`, `fix/<tema>` o `docs/<tema>`. Los commits los hace quien mantiene el repositorio.
+
+## Ingreso
+
+El CRM no tiene login propio: se entra desde el portal DIO (proyecto Login), que envía un token firmado y la API lo canjea en `POST /api/v1/auth/sso`. `POST /auth/login` y `POST /auth/register` responden 404 mientras `PASSWORD_LOGIN_ENABLED` sea `false` (el valor por defecto). Enciéndelo solo para crear la primera empresa y su propietario.

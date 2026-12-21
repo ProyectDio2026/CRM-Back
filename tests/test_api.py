@@ -216,3 +216,17 @@ def test_usuario_de_otra_empresa_no_se_puede_modificar(client: TestClient) -> No
         json={"name": "Luis", "email": "luis@example.com", "password": "secreto123", "role": "sales"},
     ).json()
     assert client.patch(f"/api/v1/users/{created['id']}", headers=owner_b, json={"is_active": False}).status_code == 404
+
+
+def test_sin_login_propio_por_defecto(client, monkeypatch):
+    """En producción el CRM solo acepta el token del portal: login y registro responden 404."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "password_login_enabled", False)
+    login = client.post("/api/v1/auth/login", json={"email": "x@example.com", "password": "secreto123"})
+    register = client.post(
+        "/api/v1/auth/register",
+        json={"company_name": "X", "name": "X", "email": "x@example.com", "password": "secreto123"},
+    )
+    assert login.status_code == 404
+    assert register.status_code == 404

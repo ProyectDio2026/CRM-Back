@@ -4,6 +4,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import get_current_user
+from app.core.config import settings
 from app.api.v1.schemas import (
     AccountSchema,
     AccountWriteSchema,
@@ -118,7 +119,17 @@ def links_exist(session: Session, actor: UserModel, **links: int | None) -> None
             crm.owned(session, models[key], record_id, actor.tenant_id)
 
 
-@router.post("/auth/register", response_model=SessionSchema, status_code=status.HTTP_201_CREATED)
+def password_login_enabled() -> None:
+    """Sin login propio: se entra solo con el token del portal (POST /auth/sso)."""
+    if not settings.password_login_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="El CRM no tiene login propio: ingresa desde el portal DIO",
+        )
+
+
+@router.post("/auth/register", response_model=SessionSchema, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(password_login_enabled)])
 def register(payload: RegisterSchema, session: Session = Depends(get_db)) -> SessionSchema:
     try:
         tenant, user = crm.create_company(
@@ -133,7 +144,7 @@ def register(payload: RegisterSchema, session: Session = Depends(get_db)) -> Ses
     return session_for(user, session) if tenant else session_for(user, session)
 
 
-@router.post("/auth/login", response_model=SessionSchema)
+@router.post("/auth/login", response_model=SessionSchema, dependencies=[Depends(password_login_enabled)])
 def login(payload: LoginSchema, session: Session = Depends(get_db)) -> SessionSchema:
     user = session.scalar(select(UserModel).where(UserModel.email == payload.email.lower().strip()))
     if user is None or not verify_password(payload.password, user.password_hash):
