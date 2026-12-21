@@ -1,3 +1,10 @@
+import os
+
+# Claves solo para las pruebas (la app no trae claves por defecto).
+os.environ.setdefault("POSTGRES_PASSWORD", "test")
+os.environ.setdefault("JWT_SECRET", "test-jwt-secret")
+os.environ.setdefault("SSO_SECRET", "test-sso-secret")
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event

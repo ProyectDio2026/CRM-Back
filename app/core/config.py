@@ -7,7 +7,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     postgres_user: str = "dio"
-    postgres_password: str = "dio"
+    # Sin valor por defecto: se toman de .env o del entorno (ver .env.example).
+    postgres_password: str
     postgres_host: str = "localhost"
     postgres_port: int = 5433
     postgres_db: str = "dio"
@@ -16,10 +17,10 @@ class Settings(BaseSettings):
     # "public" que Supabase publica en su API REST).
     postgres_schema: str = "public"
 
-    jwt_secret: str = "cambia-esta-clave-jwt-de-desarrollo-dio"
+    jwt_secret: str
     jwt_expire_minutes: int = 1440
     # Clave compartida con el servicio Login para el inicio de sesión único (SSO).
-    sso_secret: str = "dio-sso-dev-secret-cambiar-en-produccion"
+    sso_secret: str
     cors_origins: str = (
         "http://localhost:4200,http://127.0.0.1:4200,"
         "http://localhost:5173,http://localhost:3000"
