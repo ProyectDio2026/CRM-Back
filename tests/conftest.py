@@ -4,8 +4,6 @@ import os
 os.environ.setdefault("POSTGRES_PASSWORD", "test")
 os.environ.setdefault("JWT_SECRET", "test-jwt-secret")
 os.environ.setdefault("SSO_SECRET", "test-sso-secret")
-# Las pruebas crean empresas y usuarios con el registro y el login por contraseña.
-os.environ.setdefault("PASSWORD_LOGIN_ENABLED", "true")
 
 import pytest
 from fastapi.testclient import TestClient
@@ -52,16 +50,38 @@ def client(session):
     fastapi_app.dependency_overrides.clear()
 
 
+def portal_token(audience: str, email: str, **claims) -> str:
+    """Token firmado como lo firma el portal Login (SSO o creación de empresa)."""
+    from datetime import datetime, timedelta, timezone
+
+    import jwt
+
+    from app.core.config import settings
+
+    payload = {
+        "iss": "dio-login",
+        "aud": audience,
+        "email": email,
+        "exp": datetime.now(timezone.utc) + timedelta(seconds=60),
+        **claims,
+    }
+    return jwt.encode(payload, settings.sso_secret, algorithm="HS256")
+
+
+def provision(client: TestClient, company: str, email: str, name: str = "Ana Ruiz"):
+    """El portal crea la empresa y su propietario."""
+    token = portal_token("crm-provision", email, name=name, company_name=company)
+    return client.post("/api/v1/portal/company", json={"token": token})
+
+
+def sso_header(client: TestClient, email: str) -> dict[str, str]:
+    """Entra al CRM como lo hace el portal: canjea un token de SSO por una sesión."""
+    response = client.post("/api/v1/auth/sso", json={"token": portal_token("crm", email)})
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
 def auth_header(client: TestClient, company: str, email: str) -> dict[str, str]:
-    response = client.post(
-        "/api/v1/auth/register",
-        json={
-            "company_name": company,
-            "name": "Ana Ruiz",
-            "email": email,
-            "password": "secreto123",
-        },
-    )
-    assert response.status_code == 201
-    token = response.json()["access_token"]
-    return {"Authorization": f"Bearer {token}"}
+    """Empresa nueva con su propietario, y la sesión de ese propietario."""
+    assert provision(client, company, email).status_code == 200
+    return sso_header(client, email)

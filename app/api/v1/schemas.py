@@ -17,20 +17,14 @@ class OrmSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class RegisterSchema(BaseModel):
-    company_name: str = Field(min_length=2, max_length=160)
-    name: str = Field(min_length=1, max_length=160)
-    email: EmailStr
-    password: str = Field(min_length=8, max_length=128)
-
-
 class SsoSchema(BaseModel):
     token: str = Field(min_length=1, max_length=4096)
 
 
-class LoginSchema(BaseModel):
-    email: EmailStr
-    password: str = Field(min_length=1, max_length=128)
+class ProvisionSchema(BaseModel):
+    """Orden firmada por el portal para crear la empresa y su propietario."""
+
+    token: str = Field(min_length=1, max_length=4096)
 
 
 class UserCreateSchema(BaseModel):

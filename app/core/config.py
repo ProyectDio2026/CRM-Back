@@ -21,9 +21,6 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = 1440
     # Clave compartida con el servicio Login para el inicio de sesión único (SSO).
     sso_secret: str
-    # El único login es el del portal (SSO). El ingreso con correo y contraseña y el registro
-    # de empresas quedan apagados; solo se encienden para pruebas o para crear la primera empresa.
-    password_login_enabled: bool = False
     cors_origins: str = (
         "http://localhost:4200,http://127.0.0.1:4200,"
         "http://localhost:5173,http://localhost:3000"

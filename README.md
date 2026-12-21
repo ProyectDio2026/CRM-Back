@@ -49,4 +49,8 @@ El trabajo nuevo va en `feature/<modulo>`, `fix/<tema>` o `docs/<tema>`. Los com
 
 ## Ingreso
 
-El CRM no tiene login propio: se entra desde el portal DIO (proyecto Login), que envía un token firmado y la API lo canjea en `POST /api/v1/auth/sso`. `POST /auth/login` y `POST /auth/register` responden 404 mientras `PASSWORD_LOGIN_ENABLED` sea `false` (el valor por defecto). Enciéndelo solo para crear la primera empresa y su propietario.
+El CRM no tiene login ni registro propios: todo pasa por el portal DIO (proyecto Login), que firma sus órdenes con `SSO_SECRET`.
+
+- **Entrar:** el portal envía un token de un solo uso y la API lo canjea en `POST /api/v1/auth/sso` (audiencia `crm`).
+- **Crear la empresa y su propietario:** `POST /api/v1/portal/company` con una orden firmada por el portal (audiencia `crm-provision`). Lo hace `npm run crear-admin` en el proyecto Login. Es idempotente y la contraseña del propietario es aleatoria: nadie la conoce.
+- **Usuarios:** el módulo Permisos del portal los crea, les cambia el rol o los desactiva con la API `/api/v1/users`, actuando como el propietario.

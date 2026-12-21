@@ -1,25 +1,18 @@
 from fastapi.testclient import TestClient
 
-from tests.conftest import auth_header
+from tests.conftest import auth_header, portal_token, provision, sso_header
 
 
-def test_registro_crea_empresa_y_pipeline(client: TestClient) -> None:
-    response = client.post(
-        "/api/v1/auth/register",
-        json={
-            "company_name": "Norte Software",
-            "name": "Ana Ruiz",
-            "email": "ana@example.com",
-            "password": "secreto123",
-        },
-    )
-    assert response.status_code == 201
+def test_portal_crea_empresa_y_pipeline(client: TestClient) -> None:
+    response = provision(client, "Norte Software", "ana@example.com")
+    assert response.status_code == 200
     body = response.json()
+    assert body["created"] is True
     assert body["user"]["role"] == "owner"
     assert body["tenant"]["name"] == "Norte Software"
-    assert body["access_token"]
 
-    pipelines = client.get("/api/v1/pipelines", headers={"Authorization": f"Bearer {body['access_token']}"})
+    headers = sso_header(client, "ana@example.com")
+    pipelines = client.get("/api/v1/pipelines", headers=headers)
     assert pipelines.status_code == 200
     stages = pipelines.json()[0]["stages"]
     assert [stage["name"] for stage in stages] == [
@@ -59,8 +52,7 @@ def test_visor_no_puede_escribir(client: TestClient) -> None:
         json={"name": "Vera", "email": "vera@example.com", "password": "secreto123", "role": "viewer"},
     )
     assert created.status_code == 201
-    login = client.post("/api/v1/auth/login", json={"email": "vera@example.com", "password": "secreto123"})
-    viewer = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    viewer = sso_header(client, "vera@example.com")
 
     denied = client.post("/api/v1/accounts", headers=viewer, json={"name": "No permitido"})
     assert denied.status_code == 403
@@ -151,20 +143,7 @@ def test_convertir_prospecto_abre_oportunidad(client: TestClient) -> None:
 
 
 def _sso_token(email: str, **overrides) -> str:
-    from datetime import datetime, timedelta, timezone
-
-    import jwt
-
-    from app.core.config import settings
-
-    claims = {
-        "iss": "dio-login",
-        "aud": "crm",
-        "email": email,
-        "exp": datetime.now(timezone.utc) + timedelta(seconds=60),
-        **overrides,
-    }
-    return jwt.encode(claims, settings.sso_secret, algorithm="HS256")
+    return portal_token(overrides.pop("aud", "crm"), email, **overrides)
 
 
 def test_sso_canjea_token_de_login_por_sesion(client: TestClient) -> None:
@@ -198,8 +177,7 @@ def test_admin_cambia_rol_y_desactiva_usuario(client: TestClient) -> None:
     assert response.status_code == 200
     assert response.json()["role"] == "viewer"
 
-    login = client.post("/api/v1/auth/login", json={"email": "luis@example.com", "password": "secreto123"})
-    luis = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    luis = sso_header(client, "luis@example.com")
     assert client.patch(f"/api/v1/users/{created['id']}", headers=owner, json={"is_active": False}).status_code == 200
     assert client.get("/api/v1/auth/me", headers=luis).status_code == 401
 
@@ -218,11 +196,8 @@ def test_usuario_de_otra_empresa_no_se_puede_modificar(client: TestClient) -> No
     assert client.patch(f"/api/v1/users/{created['id']}", headers=owner_b, json={"is_active": False}).status_code == 404
 
 
-def test_sin_login_propio_por_defecto(client, monkeypatch):
-    """En producción el CRM solo acepta el token del portal: login y registro responden 404."""
-    from app.core.config import settings
-
-    monkeypatch.setattr(settings, "password_login_enabled", False)
+def test_sin_login_ni_registro_propios(client: TestClient) -> None:
+    """El CRM no tiene login propio: no existen /auth/login ni /auth/register."""
     login = client.post("/api/v1/auth/login", json={"email": "x@example.com", "password": "secreto123"})
     register = client.post(
         "/api/v1/auth/register",
@@ -230,3 +205,25 @@ def test_sin_login_propio_por_defecto(client, monkeypatch):
     )
     assert login.status_code == 404
     assert register.status_code == 404
+
+
+def test_crear_empresa_solo_con_orden_del_portal(client: TestClient) -> None:
+    # Un token de ingreso (aud=crm) no sirve para crear empresas, ni uno vencido o inventado.
+    ingreso = portal_token("crm", "ana@example.com", name="Ana", company_name="Norte")
+    vencido = portal_token("crm-provision", "ana@example.com", name="Ana", company_name="Norte", exp=0)
+    for token in (ingreso, vencido, "basura"):
+        assert client.post("/api/v1/portal/company", json={"token": token}).status_code == 401
+
+    # Idempotente: repetir la orden no crea otra empresa.
+    assert provision(client, "Norte", "ana@example.com").json()["created"] is True
+    again = provision(client, "Norte", "ana@example.com").json()
+    assert again["created"] is False
+
+    # Un usuario que no es propietario no puede quedar como dueño de una empresa nueva.
+    owner = sso_header(client, "ana@example.com")
+    client.post(
+        "/api/v1/users",
+        headers=owner,
+        json={"name": "Luis", "email": "luis@example.com", "password": "secreto123", "role": "sales"},
+    )
+    assert provision(client, "Otra", "luis@example.com").status_code == 409

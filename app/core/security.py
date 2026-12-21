@@ -72,3 +72,21 @@ def decode_sso_token(token: str) -> dict:
         raise UnauthorizedError("El token de SSO ha expirado") from exc
     except jwt.InvalidTokenError as exc:
         raise UnauthorizedError("Token de SSO inválido") from exc
+
+
+def decode_provision_token(token: str) -> dict:
+    """Valida la orden del portal Login para crear la empresa del CRM (audiencia propia:
+    un token de ingreso no sirve para esto)."""
+    try:
+        return jwt.decode(
+            token,
+            settings.sso_secret,
+            algorithms=[ALGORITHM],
+            audience="crm-provision",
+            issuer="dio-login",
+            options={"require": ["exp", "email", "name", "company_name"]},
+        )
+    except jwt.ExpiredSignatureError as exc:
+        raise UnauthorizedError("La orden del portal ha expirado") from exc
+    except jwt.InvalidTokenError as exc:
+        raise UnauthorizedError("Orden del portal inválida") from exc

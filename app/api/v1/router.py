@@ -1,10 +1,11 @@
+import secrets
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import get_current_user
-from app.core.config import settings
 from app.api.v1.schemas import (
     AccountSchema,
     AccountWriteSchema,
@@ -19,7 +20,6 @@ from app.api.v1.schemas import (
     DashboardSchema,
     LeadSchema,
     LeadWriteSchema,
-    LoginSchema,
     MoveStageSchema,
     OpportunitySchema,
     OpportunityWriteSchema,
@@ -30,7 +30,7 @@ from app.api.v1.schemas import (
     QuoteSchema,
     QuoteStatusSchema,
     QuoteWriteSchema,
-    RegisterSchema,
+    ProvisionSchema,
     SessionSchema,
     SsoSchema,
     StageCreateSchema,
@@ -41,7 +41,7 @@ from app.api.v1.schemas import (
     UserUpdateSchema,
 )
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, UnauthorizedError
-from app.core.security import create_access_token, decode_sso_token, verify_password
+from app.core.security import create_access_token, decode_provision_token, decode_sso_token
 from app.db.models import (
     AccountModel,
     ActivityModel,
@@ -119,40 +119,35 @@ def links_exist(session: Session, actor: UserModel, **links: int | None) -> None
             crm.owned(session, models[key], record_id, actor.tenant_id)
 
 
-def password_login_enabled() -> None:
-    """Sin login propio: se entra solo con el token del portal (POST /auth/sso)."""
-    if not settings.password_login_enabled:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="El CRM no tiene login propio: ingresa desde el portal DIO",
-        )
+@router.post("/portal/company", status_code=status.HTTP_200_OK)
+def provision_company(payload: ProvisionSchema, session: Session = Depends(get_db)) -> dict:
+    """Crea la empresa y su propietario por orden del portal Login (no hay registro propio).
 
-
-@router.post("/auth/register", response_model=SessionSchema, status_code=status.HTTP_201_CREATED,
-             dependencies=[Depends(password_login_enabled)])
-def register(payload: RegisterSchema, session: Session = Depends(get_db)) -> SessionSchema:
+    Idempotente: si el propietario ya existe, no cambia nada. Su contraseña es aleatoria
+    y nadie la conoce: al CRM se entra solo desde el portal.
+    """
+    try:
+        claims = decode_provision_token(payload.token)
+    except UnauthorizedError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=exc.message) from exc
+    email = str(claims["email"]).lower().strip()
+    existing = session.scalar(select(UserModel).where(UserModel.email == email))
+    if existing is not None:
+        if existing.role != "owner":
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Ese correo ya es usuario del CRM y no es propietario")
+        tenant = session.get(TenantModel, existing.tenant_id)
+        return {"created": False, "tenant": TenantSchema.model_validate(tenant), "user": UserSchema.model_validate(existing)}
     try:
         tenant, user = crm.create_company(
             session,
-            company_name=payload.company_name,
-            name=payload.name,
-            email=payload.email,
-            password=payload.password,
+            company_name=str(claims["company_name"]),
+            name=str(claims["name"]),
+            email=email,
+            password=secrets.token_urlsafe(32),
         )
     except (ConflictError, IntegrityError) as exc:
         raise fail(exc) from exc
-    return session_for(user, session) if tenant else session_for(user, session)
-
-
-@router.post("/auth/login", response_model=SessionSchema, dependencies=[Depends(password_login_enabled)])
-def login(payload: LoginSchema, session: Session = Depends(get_db)) -> SessionSchema:
-    user = session.scalar(select(UserModel).where(UserModel.email == payload.email.lower().strip()))
-    if user is None or not verify_password(payload.password, user.password_hash):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Correo o contraseña incorrectos")
-    tenant = session.get(TenantModel, user.tenant_id)
-    if not user.is_active or tenant is None or not tenant.is_active:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuario no autorizado")
-    return session_for(user, session)
+    return {"created": True, "tenant": TenantSchema.model_validate(tenant), "user": UserSchema.model_validate(user)}
 
 
 @router.post("/auth/sso", response_model=SessionSchema)
