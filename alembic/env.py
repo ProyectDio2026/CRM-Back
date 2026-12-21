@@ -1,11 +1,12 @@
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import engine_from_config, pool, text
 
 from app.core.config import settings
 from app.db.base import Base
 from app.db import models  # noqa: F401
+from app.db.session import use_schema
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.database_url)
@@ -33,8 +34,17 @@ def run_migrations_online() -> None:
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )
+    schema = settings.postgres_schema
+    use_schema(connectable, schema)
     with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
+        if schema != "public":
+            connection.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema}"'))
+            connection.commit()
+        context.configure(
+            connection=connection,
+            target_metadata=target_metadata,
+            version_table_schema=schema if schema != "public" else None,
+        )
         with context.begin_transaction():
             context.run_migrations()
 

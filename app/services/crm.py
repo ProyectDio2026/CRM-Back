@@ -169,6 +169,29 @@ def add_user(session: Session, actor: UserModel, *, name: str, email: str, passw
     return user
 
 
+def update_user(
+    session: Session,
+    actor: UserModel,
+    user_id: int,
+    *,
+    role: str | None = None,
+    is_active: bool | None = None,
+) -> UserModel:
+    """Cambia el rol o activa/desactiva un usuario de la misma empresa. El propietario no se toca."""
+    require_admin(actor)
+    user = owned(session, UserModel, user_id, actor.tenant_id)
+    if user.role == "owner" or user.id == actor.id:
+        raise ForbiddenError("No se puede modificar al propietario ni a uno mismo")
+    if role is not None:
+        user.role = role
+    if is_active is not None:
+        user.is_active = is_active
+    user.updated_at = now()
+    session.commit()
+    session.refresh(user)
+    return user
+
+
 def default_pipeline(session: Session, tenant_id: int) -> PipelineModel:
     pipeline = session.scalar(
         select(PipelineModel).where(
@@ -392,24 +415,40 @@ def create_quote(session: Session, actor: UserModel, payload: dict) -> QuoteMode
 
 
 def dashboard(session: Session, tenant_id: int) -> dict:
-    def count(model, *filters):
-        stmt = select(func.count()).select_from(model).where(model.tenant_id == tenant_id, *filters)
-        return int(session.scalar(stmt) or 0)
+    """Indicadores del panel en una sola consulta (subconsultas escalares)."""
 
-    pipeline_amount = session.scalar(
-        select(func.coalesce(func.sum(OpportunityModel.amount), 0)).where(
-            OpportunityModel.tenant_id == tenant_id,
-            OpportunityModel.status == "open",
+    def count(model, *filters):
+        return (
+            select(func.count())
+            .select_from(model)
+            .where(model.tenant_id == tenant_id, *filters)
+            .scalar_subquery()
         )
+
+    pipeline = (
+        select(func.coalesce(func.sum(OpportunityModel.amount), 0))
+        .where(OpportunityModel.tenant_id == tenant_id, OpportunityModel.status == "open")
+        .scalar_subquery()
     )
+    row = session.execute(
+        select(
+            count(AccountModel).label("accounts"),
+            count(ContactModel).label("contacts"),
+            count(LeadModel, LeadModel.status.notin_(["converted", "unqualified"])).label("open_leads"),
+            count(OpportunityModel, OpportunityModel.status == "open").label("open_opportunities"),
+            pipeline.label("pipeline_amount"),
+            count(ActivityModel, ActivityModel.completed_at.is_(None)).label("open_activities"),
+            count(QuoteModel, QuoteModel.status.in_(["draft", "sent"])).label("open_quotes"),
+        )
+    ).one()
     return {
-        "accounts": count(AccountModel),
-        "contacts": count(ContactModel),
-        "open_leads": count(LeadModel, LeadModel.status.notin_(["converted", "unqualified"])),
-        "open_opportunities": count(OpportunityModel, OpportunityModel.status == "open"),
-        "pipeline_amount": money(Decimal(pipeline_amount or 0)),
-        "open_activities": count(ActivityModel, ActivityModel.completed_at.is_(None)),
-        "open_quotes": count(QuoteModel, QuoteModel.status.in_(["draft", "sent"])),
+        "accounts": int(row.accounts or 0),
+        "contacts": int(row.contacts or 0),
+        "open_leads": int(row.open_leads or 0),
+        "open_opportunities": int(row.open_opportunities or 0),
+        "pipeline_amount": money(Decimal(row.pipeline_amount or 0)),
+        "open_activities": int(row.open_activities or 0),
+        "open_quotes": int(row.open_quotes or 0),
     }
 
 

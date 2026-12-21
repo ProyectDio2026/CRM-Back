@@ -1,5 +1,6 @@
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import UnauthorizedError
@@ -24,10 +25,17 @@ def get_current_user(
         message = getattr(exc, "message", "Token inválido")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=message) from exc
 
-    user = session.get(UserModel, user_id)
-    if user is None or not user.is_active or user.tenant_id != tenant_id:
+    # Usuario y empresa en una sola consulta (cada ida a la base remota cuesta).
+    row = session.execute(
+        select(UserModel, TenantModel)
+        .join(TenantModel, TenantModel.id == UserModel.tenant_id)
+        .where(UserModel.id == user_id)
+    ).first()
+    if row is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuario no autorizado")
-    tenant = session.get(TenantModel, user.tenant_id)
-    if tenant is None or not tenant.is_active:
+    user, tenant = row
+    if not user.is_active or user.tenant_id != tenant_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuario no autorizado")
+    if not tenant.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Empresa inactiva")
     return user

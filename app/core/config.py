@@ -12,9 +12,14 @@ class Settings(BaseSettings):
     postgres_port: int = 5433
     postgres_db: str = "dio"
     postgres_sslmode: str = "disable"
+    # Esquema donde viven las tablas del CRM (en Supabase: "crm", fuera del esquema
+    # "public" que Supabase publica en su API REST).
+    postgres_schema: str = "public"
 
     jwt_secret: str = "cambia-esta-clave-jwt-de-desarrollo-dio"
     jwt_expire_minutes: int = 1440
+    # Clave compartida con el servicio Login para el inicio de sesión único (SSO).
+    sso_secret: str = "dio-sso-dev-secret-cambiar-en-produccion"
     cors_origins: str = (
         "http://localhost:4200,http://127.0.0.1:4200,"
         "http://localhost:5173,http://localhost:3000"

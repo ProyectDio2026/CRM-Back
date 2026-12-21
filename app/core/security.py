@@ -55,3 +55,20 @@ def decode_access_token(token: str) -> dict:
         raise UnauthorizedError("El token ha expirado") from exc
     except jwt.InvalidTokenError as exc:
         raise UnauthorizedError("Token inválido") from exc
+
+
+def decode_sso_token(token: str) -> dict:
+    """Valida el token de un solo uso que emite el servicio Login para el CRM."""
+    try:
+        return jwt.decode(
+            token,
+            settings.sso_secret,
+            algorithms=[ALGORITHM],
+            audience="crm",
+            issuer="dio-login",
+            options={"require": ["exp", "email"]},
+        )
+    except jwt.ExpiredSignatureError as exc:
+        raise UnauthorizedError("El token de SSO ha expirado") from exc
+    except jwt.InvalidTokenError as exc:
+        raise UnauthorizedError("Token de SSO inválido") from exc

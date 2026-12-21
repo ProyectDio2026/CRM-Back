@@ -31,14 +31,16 @@ from app.api.v1.schemas import (
     QuoteWriteSchema,
     RegisterSchema,
     SessionSchema,
+    SsoSchema,
     StageCreateSchema,
     StageSchema,
     TenantSchema,
     UserCreateSchema,
     UserSchema,
+    UserUpdateSchema,
 )
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, UnauthorizedError
-from app.core.security import create_access_token, verify_password
+from app.core.security import create_access_token, decode_sso_token, verify_password
 from app.db.models import (
     AccountModel,
     ActivityModel,
@@ -142,6 +144,23 @@ def login(payload: LoginSchema, session: Session = Depends(get_db)) -> SessionSc
     return session_for(user, session)
 
 
+@router.post("/auth/sso", response_model=SessionSchema)
+def sso(payload: SsoSchema, session: Session = Depends(get_db)) -> SessionSchema:
+    """Canjea el token que firma el servicio Login por una sesión del CRM."""
+    try:
+        claims = decode_sso_token(payload.token)
+    except UnauthorizedError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=exc.message) from exc
+    email = str(claims["email"]).lower().strip()
+    user = session.scalar(select(UserModel).where(UserModel.email == email))
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="El usuario no existe en el CRM")
+    tenant = session.get(TenantModel, user.tenant_id)
+    if not user.is_active or tenant is None or not tenant.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuario no autorizado")
+    return session_for(user, session)
+
+
 @router.get("/auth/me", response_model=SessionSchema)
 def me(actor: UserModel = Depends(get_current_user), session: Session = Depends(get_db)) -> SessionSchema:
     return session_for(actor, session)
@@ -161,6 +180,19 @@ def create_user(
     try:
         return crm.add_user(session, actor, **payload.model_dump())
     except (ConflictError, ForbiddenError, IntegrityError) as exc:
+        raise fail(exc) from exc
+
+
+@router.patch("/users/{user_id}", response_model=UserSchema)
+def update_user(
+    user_id: int,
+    payload: UserUpdateSchema,
+    actor: UserModel = Depends(get_current_user),
+    session: Session = Depends(get_db),
+) -> UserModel:
+    try:
+        return crm.update_user(session, actor, user_id, **payload.model_dump(exclude_none=True))
+    except (ForbiddenError, NotFoundError) as exc:
         raise fail(exc) from exc
 
 

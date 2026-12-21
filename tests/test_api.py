@@ -148,3 +148,71 @@ def test_convertir_prospecto_abre_oportunidad(client: TestClient) -> None:
     assert panel.status_code == 200
     assert panel.json()["open_opportunities"] == 1
     assert panel.json()["open_leads"] == 0
+
+
+def _sso_token(email: str, **overrides) -> str:
+    from datetime import datetime, timedelta, timezone
+
+    import jwt
+
+    from app.core.config import settings
+
+    claims = {
+        "iss": "dio-login",
+        "aud": "crm",
+        "email": email,
+        "exp": datetime.now(timezone.utc) + timedelta(seconds=60),
+        **overrides,
+    }
+    return jwt.encode(claims, settings.sso_secret, algorithm="HS256")
+
+
+def test_sso_canjea_token_de_login_por_sesion(client: TestClient) -> None:
+    auth_header(client, "Norte Software", "ana@example.com")
+    response = client.post("/api/v1/auth/sso", json={"token": _sso_token("ANA@example.com")})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["user"]["email"] == "ana@example.com"
+    me = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {body['access_token']}"})
+    assert me.status_code == 200
+
+
+def test_sso_rechaza_token_invalido_o_usuario_inexistente(client: TestClient) -> None:
+    auth_header(client, "Norte Software", "ana@example.com")
+    expirado = _sso_token("ana@example.com", exp=0)
+    otra_audiencia = _sso_token("ana@example.com", aud="hcm")
+    for token in (expirado, otra_audiencia, "basura", _sso_token("nadie@example.com")):
+        response = client.post("/api/v1/auth/sso", json={"token": token})
+        assert response.status_code == 401, token
+
+
+def test_admin_cambia_rol_y_desactiva_usuario(client: TestClient) -> None:
+    owner = auth_header(client, "Norte Software", "ana@example.com")
+    created = client.post(
+        "/api/v1/users",
+        headers=owner,
+        json={"name": "Luis", "email": "luis@example.com", "password": "secreto123", "role": "sales"},
+    ).json()
+
+    response = client.patch(f"/api/v1/users/{created['id']}", headers=owner, json={"role": "viewer"})
+    assert response.status_code == 200
+    assert response.json()["role"] == "viewer"
+
+    login = client.post("/api/v1/auth/login", json={"email": "luis@example.com", "password": "secreto123"})
+    luis = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    assert client.patch(f"/api/v1/users/{created['id']}", headers=owner, json={"is_active": False}).status_code == 200
+    assert client.get("/api/v1/auth/me", headers=luis).status_code == 401
+
+    me = client.get("/api/v1/auth/me", headers=owner).json()["user"]
+    assert client.patch(f"/api/v1/users/{me['id']}", headers=owner, json={"role": "viewer"}).status_code == 403
+
+
+def test_usuario_de_otra_empresa_no_se_puede_modificar(client: TestClient) -> None:
+    owner_a = auth_header(client, "Norte Software", "ana@example.com")
+    owner_b = auth_header(client, "Sur Datos", "beto@example.com")
+    created = client.post(
+        "/api/v1/users",
+        headers=owner_a,
+        json={"name": "Luis", "email": "luis@example.com", "password": "secreto123", "role": "sales"},
+    ).json()
+    assert client.patch(f"/api/v1/users/{created['id']}", headers=owner_b, json={"is_active": False}).status_code == 404

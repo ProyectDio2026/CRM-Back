@@ -24,6 +24,10 @@ class RegisterSchema(BaseModel):
     password: str = Field(min_length=8, max_length=128)
 
 
+class SsoSchema(BaseModel):
+    token: str = Field(min_length=1, max_length=4096)
+
+
 class LoginSchema(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
@@ -34,6 +38,11 @@ class UserCreateSchema(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
     role: Literal["admin", "sales", "viewer"]
+
+
+class UserUpdateSchema(BaseModel):
+    role: Literal["admin", "sales", "viewer"] | None = None
+    is_active: bool | None = None
 
 
 class UserSchema(OrmSchema):
